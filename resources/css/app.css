@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+@source '../js/**/*.vue';
+
+@theme {
+    --color-night: #0b1026;
+    --color-panel: #171e3d;
+    --color-gold: #ffd173;
+    --font-sans: ui-rounded, 'SF Pro Rounded', system-ui, sans-serif;
+}
+
+@layer base {
+    body { @apply bg-night text-white antialiased; }
+    button { @apply cursor-pointer; }
+    :focus-visible { outline: 3px solid var(--color-gold); outline-offset: 2px; }
+}
+
+@utility btn {
+    @apply inline-flex min-h-12 items-center justify-center rounded-xl px-5 font-semibold disabled:opacity-50;
+}
+@utility btn-gold {
+    @apply btn bg-gold text-night;
+}
+@utility btn-plain {
+    @apply btn bg-panel text-white;
+}
+@utility field {
+    @apply min-h-12 w-full rounded-xl bg-panel px-4 text-base text-white placeholder:text-white/60;
+}
