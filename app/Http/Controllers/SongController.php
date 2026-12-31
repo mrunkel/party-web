@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Song;
 use App\Support\PartyState;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -15,29 +16,59 @@ class SongController extends Controller
     public function search(Request $request)
     {
         $term = Str::lower(trim($request->validate(['q' => 'required|string|min:2|max:80'])['q']));
-        $country = config('party.store_country');
 
-        $songs = Cache::remember('search:'.md5("$country:$term"), now()->addHours(6), function () use ($term, $country) {
-            $response = rescue(fn () => Http::timeout(6)->get('https://itunes.apple.com/search', [
-                'term' => $term, 'country' => $country, 'media' => 'music', 'entity' => 'song', 'limit' => 25,
-            ]), null, false);
+        $results = $this->catalogue('search', ['term' => $term, 'media' => 'music', 'entity' => 'song,album', 'limit' => 40]);
+
+        return response()->json([
+            'songs' => $this->songs($results)->take(25)->values(),
+            'albums' => $results
+                // A single is already in the song list.
+                ->filter(fn ($r) => ($r['wrapperType'] ?? '') === 'collection' && isset($r['collectionId'], $r['collectionName']) && ($r['trackCount'] ?? 0) > 1)
+                ->map(fn ($r) => [
+                    'id' => (string) $r['collectionId'],
+                    'title' => $r['collectionName'],
+                    'artist' => $r['artistName'] ?? '',
+                    'year' => substr($r['releaseDate'] ?? '', 0, 4),
+                    'artwork' => $this->artwork($r),
+                ])->values(),
+        ]);
+    }
+
+    public function album(string $album)
+    {
+        return response()->json($this->songs($this->catalogue('lookup', ['id' => $album, 'entity' => 'song', 'limit' => 200])));
+    }
+
+    private function catalogue(string $path, array $query): Collection
+    {
+        $query['country'] = config('party.store_country');
+
+        return collect(Cache::remember("catalogue:$path:".md5(json_encode($query)), now()->addHours(6), function () use ($path, $query) {
+            $response = rescue(fn () => Http::timeout(6)->get("https://itunes.apple.com/$path", $query), null, false);
             abort_unless($response?->ok(), 503, 'Search is busy. Try again in a moment.');
 
-            return collect($response->json('results'))
-                ->filter(fn ($r) => isset($r['trackId'], $r['trackName'], $r['artistName']) && ($r['isStreamable'] ?? true))
-                ->map(fn ($r) => [
-                    'appleId' => (string) $r['trackId'],
-                    'title' => Str::limit($r['trackName'], 200),
-                    'artist' => Str::limit($r['artistName'], 200),
-                    'artwork' => isset($r['artworkUrl100']) ? str_replace('100x100', '300x300', $r['artworkUrl100']) : null,
-                ])->values()->all();
-        });
+            return $response->json('results') ?? [];
+        }));
+    }
 
-        foreach ($songs as $song) {
-            Cache::put("song:{$song['appleId']}", $song, now()->addDay());
-        }
+    /** Also remembers each song, so store() never has to trust details sent by a phone. */
+    private function songs(Collection $results): Collection
+    {
+        return $results
+            ->filter(fn ($r) => ($r['kind'] ?? '') === 'song' && isset($r['trackId'], $r['trackName'], $r['artistName']) && ($r['isStreamable'] ?? true))
+            ->map(fn ($r) => [
+                'appleId' => (string) $r['trackId'],
+                'title' => Str::limit($r['trackName'], 200),
+                'artist' => Str::limit($r['artistName'], 200),
+                'artwork' => $this->artwork($r),
+            ])
+            ->each(fn ($song) => Cache::put("song:{$song['appleId']}", $song, now()->addDay()))
+            ->values();
+    }
 
-        return response()->json($songs);
+    private function artwork(array $result): ?string
+    {
+        return isset($result['artworkUrl100']) ? str_replace('100x100', '300x300', $result['artworkUrl100']) : null;
     }
 
     public function store(Request $request)

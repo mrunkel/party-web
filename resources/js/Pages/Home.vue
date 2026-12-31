@@ -80,6 +80,10 @@ async function save(item) {
 
 const term = ref('');
 const results = ref([]);
+const albums = ref([]);
+const album = ref(null);
+const tracks = ref([]);
+const shown = computed(() => (album.value ? tracks.value : results.value));
 const searching = ref(false);
 const searched = ref('');
 const songMessage = ref('');
@@ -96,8 +100,10 @@ async function search() {
     const q = term.value.trim();
     const run = ++searchRun;
     songMessage.value = '';
+    album.value = null;
     if (q.length < 2) {
         results.value = [];
+        albums.value = [];
         searched.value = '';
         searching.value = false;
         return;
@@ -106,8 +112,25 @@ async function search() {
     try {
         const found = await api('GET', `/songs/search?q=${encodeURIComponent(q)}`);
         if (run !== searchRun) return;
-        results.value = found;
+        results.value = found.songs;
+        albums.value = found.albums;
         searched.value = q;
+    } catch (error) {
+        if (run === searchRun) songMessage.value = error.message;
+    } finally {
+        if (run === searchRun) searching.value = false;
+    }
+}
+
+async function openAlbum(item) {
+    const run = ++searchRun;
+    songMessage.value = '';
+    searching.value = true;
+    try {
+        const found = await api('GET', `/albums/${item.id}`);
+        if (run !== searchRun) return;
+        tracks.value = found;
+        album.value = item;
     } catch (error) {
         if (run === searchRun) songMessage.value = error.message;
     } finally {
@@ -196,8 +219,30 @@ onBeforeUnmount(() => {
             </form>
             <p class="mt-2 min-h-6 text-sm text-gold" role="status">{{ searching ? 'Searching…' : songMessage }}</p>
 
-            <ul v-if="results.length" class="divide-y divide-white/10">
-                <li v-for="s in results" :key="s.appleId" class="flex items-center gap-3 py-2">
+            <div v-if="album" class="mb-2 flex items-center gap-3">
+                <img :src="album.artwork" alt="" class="size-16 rounded-md bg-panel">
+                <div class="min-w-0 flex-1">
+                    <h2 class="truncate text-lg font-semibold">{{ album.title }}</h2>
+                    <p class="truncate text-sm text-white/75">{{ album.artist }}</p>
+                </div>
+                <button class="btn-plain min-h-11 px-4" @click="album = null">Back</button>
+            </div>
+            <template v-else-if="albums.length">
+                <h2 class="mb-2 text-xl font-semibold">Albums</h2>
+                <ul class="-mx-4 flex gap-3 overflow-x-auto px-4 pb-3">
+                    <li v-for="a in albums" :key="a.id" class="w-28 shrink-0">
+                        <button class="w-full rounded-lg text-left" @click="openAlbum(a)">
+                            <img :src="a.artwork" alt="" loading="lazy" class="size-28 rounded-lg bg-panel">
+                            <span class="mt-1 block truncate text-sm font-semibold">{{ a.title }}</span>
+                            <span class="block truncate text-xs text-white/75">{{ a.artist }}<template v-if="a.year"> · {{ a.year }}</template></span>
+                        </button>
+                    </li>
+                </ul>
+                <h2 v-if="results.length" class="mt-2 text-xl font-semibold">Songs</h2>
+            </template>
+
+            <ul v-if="shown.length" class="divide-y divide-white/10">
+                <li v-for="s in shown" :key="s.appleId" class="flex items-center gap-3 py-2">
                     <img :src="s.artwork" alt="" loading="lazy" class="size-12 rounded-md bg-panel">
                     <div class="min-w-0 flex-1">
                         <p class="truncate font-semibold">{{ s.title }}</p>
@@ -206,7 +251,7 @@ onBeforeUnmount(() => {
                     <button class="btn-plain min-h-11 px-4" :disabled="queuedIds.has(s.appleId) || adding === s.appleId" :aria-label="`Add ${s.title}`" @click="add(s)">{{ queuedIds.has(s.appleId) ? 'Queued' : 'Add' }}</button>
                 </li>
             </ul>
-            <p v-else-if="searched && !searching" class="text-white/75">No songs found for “{{ searched }}”.</p>
+            <p v-else-if="searched && !searching && !albums.length" class="text-white/75">No songs found for “{{ searched }}”.</p>
 
             <h2 class="mb-2 mt-7 text-xl font-semibold">Coming up</h2>
             <p v-if="!party.songs.length" class="rounded-2xl bg-panel p-6 text-white/80">The queue is empty. Pick the next song.</p>

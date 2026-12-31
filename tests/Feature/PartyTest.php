@@ -126,10 +126,10 @@ class PartyTest extends TestCase
     private function searchable(int $count): void
     {
         Http::fake(['itunes.apple.com/*' => Http::response(['results' => array_map(
-            fn ($i) => ['trackId' => $i, 'trackName' => "Song $i", 'artistName' => 'Band', 'artworkUrl100' => 'https://a/100x100bb.jpg'],
+            fn ($i) => ['wrapperType' => 'track', 'kind' => 'song', 'trackId' => $i, 'trackName' => "Song $i", 'artistName' => 'Band', 'artworkUrl100' => 'https://a/100x100bb.jpg'],
             range(1, $count),
         )])]);
-        $this->guest()->getJson('/songs/search?q=song')->assertOk()->assertJsonCount($count);
+        $this->guest()->getJson('/songs/search?q=song')->assertOk()->assertJsonCount($count, 'songs');
     }
 
     public function test_guests_queue_songs_with_limits(): void
@@ -157,5 +157,20 @@ class PartyTest extends TestCase
         $this->withSession(['host' => true])->deleteJson('/host/songs/1')->assertOk();
         $this->postJson('/api/tv/songs/1', ['status' => 'playing'], $tv);
         $this->getJson('/api/tv/state', $tv)->assertJsonCount(1, 'songs')->assertJsonPath('songs.0.id', 2);
+    }
+
+    public function test_search_finds_albums_and_their_songs_can_be_queued(): void
+    {
+        $album = ['wrapperType' => 'collection', 'collectionId' => 77, 'collectionName' => 'Hits', 'artistName' => 'Band', 'trackCount' => 12, 'releaseDate' => '1992-09-21T07:00:00Z'];
+        $track = ['wrapperType' => 'track', 'kind' => 'song', 'trackId' => 5, 'trackName' => 'Deep Cut', 'artistName' => 'Band'];
+        Http::fake([
+            'itunes.apple.com/search*' => Http::response(['results' => [$album, ['collectionId' => 78, 'trackCount' => 1] + $album]]),
+            'itunes.apple.com/lookup*' => Http::response(['results' => [$album, $track]]),
+        ]);
+        $this->guest()->getJson('/songs/search?q=band')->assertOk()
+            ->assertJsonCount(1, 'albums')->assertJsonPath('albums.0.id', '77')->assertJsonPath('albums.0.year', '1992');
+        $this->guest()->getJson('/albums/77')->assertOk()->assertJsonCount(1)->assertJsonPath('0.title', 'Deep Cut');
+        $this->guest()->postJson('/songs', ['appleId' => '5'])->assertCreated();
+        $this->flushSession()->getJson('/albums/77')->assertForbidden();
     }
 }

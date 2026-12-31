@@ -18,6 +18,7 @@ Route::middleware(EnsureGuest::class)->group(function () {
     Route::post('/uploads/{upload}/finish', [UploadController::class, 'finish'])->whereUuid('upload');
     Route::post('/uploads/{upload}/{index}', [UploadController::class, 'chunk'])->whereUuid('upload')->whereNumber('index');
     Route::get('/songs/search', [SongController::class, 'search']);
+    Route::get('/albums/{album}', [SongController::class, 'album'])->whereNumber('album');
     Route::post('/songs', [SongController::class, 'store']);
 });
 
